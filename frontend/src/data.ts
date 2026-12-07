@@ -1,5 +1,5 @@
 import { demoPublic } from "./demo-features";
-import { demoLogin, demoApi } from "./demo";
+import { demoLogin, demoApi, canReadDemoFile } from "./demo";
 export type Role = "student" | "teacher" | "admin";
 export const roles: Role[] = ["student", "teacher", "admin"];
 export type User = {
@@ -24,6 +24,8 @@ export interface RecordItem {
   issue_date?: string;
   expiry_date?: string;
   credential_id?: string;
+  activity_status?: string;
+  activity_points?: number;
   event_name?: string;
   type?: string;
   start_date?: string;
@@ -47,6 +49,12 @@ export interface RecordItem {
   balance_warning?: boolean;
   verify_code?: string;
   is_public?: boolean;
+  trust_level?: "Self-declared" | "Faculty-verified" | "Issuer-verified";
+  verifier?: string;
+  verified_at?: string;
+  revoked_at?: string;
+  revoke_reason?: string;
+  file_hash?: string;
   status?: string;
   approver?: string;
   decided_at?: string;
@@ -234,9 +242,16 @@ export async function api<T>(
   if (!s.demo && !navigator.onLine && method !== "GET")
     throw new Error("You’re offline. Reconnect before changing records.");
   if (s.demo) {
-    if (path.startsWith("/demo-files/"))
+    if (path.startsWith("/demo-files/")) {
+      if(!canReadDemoFile(s.user,path)) throw Error("Attachment unavailable");
       return (await import("./demo/files")).readFile(path) as Promise<T>;
+    }
     if (body instanceof FormData) {
+      if (path.startsWith("/admin/import/")) {
+        const file = body.get("file");
+        if (!(file instanceof File) || file.size > 5 * 1024 * 1024) throw Error("Choose a CSV under 5 MB.");
+        return demoApi(s.user, path, method, {csv:await file.text()}) as T;
+      }
       const { saveFiles, removeFiles } = await import("./demo/files");
       const { fields, paths } = await saveFiles(body);
       try {

@@ -1,6 +1,7 @@
 import { beforeAll, afterAll, test, expect, jest } from "@jest/globals";
 import request from "supertest";
 import { randomUUID, randomBytes } from "node:crypto";
+import PDFDocument from "pdfkit";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFile, mkdtemp, readdir, unlink, rmdir } from "node:fs/promises";
@@ -59,6 +60,8 @@ beforeAll(async () => {
     ["admin", "admin"],
   ])
     await make(role, key);
+  for(const role of ["student","teacher"])
+    await auth("put","/admin/users/"+accounts[role].user.id,"admin").send({action:"department",value:prefix}).expect(204);
 }, 30000);
 afterAll(async () => {
   await pool.end();
@@ -196,12 +199,7 @@ test("department routing, transactional bulk decisions, HOD override and withdra
   await make("teacher", "outside");
   const dept = "Engineering " + prefix;
   for (const key of ["student", "teacher", "hod", "outside"])
-    await auth("put", "/" + accounts[key].user.role + "/profile", key)
-      .send({
-        name: key,
-        department: key === "outside" ? "Other " + prefix : dept,
-      })
-      .expect(200);
+    await auth("put","/admin/users/"+accounts[key].user.id,"admin").send({action:"department",value:key==="outside"?"Other "+prefix:dept}).expect(204);
   await auth("put", "/admin/users/" + accounts.hod.user.id, "admin")
     .send({ action: "hod", value: "true" })
     .expect(204);
@@ -286,7 +284,7 @@ test("private portfolios, certificate expiry deduplication and PDF downloads", a
     await http.get("/api/public/verify/" + c.verify_code).expect(200)
   ).body;
   expect(Object.keys(publicRow).sort()).toEqual(
-    ["name", "holder", "issue_date", "organization"].sort(),
+    ["name","holder","issue_date","organization","kind","trust_level","verified_at","verifier","revoked_at"].sort(),
   );
   const username = "s" + prefix.slice(0, 8);
   await auth("put", "/student/portfolio", "student")
@@ -322,6 +320,98 @@ test("private portfolios, certificate expiry deduplication and PDF downloads", a
   );
   await auth("get", "/admin/audit?action=export", "admin").expect(200);
 });
+test("passport stages, private proof, event levels, caps and versioned statements",async()=>{
+  await auth("put","/student/profile","student").send({name:"Student",institute:prefix}).expect(200);
+  const spec={version:0,name:"Pilot",institution:prefix,admission_batch:"All",student_type:"Regular",total_required:10,group_minimums:{Community:5},categories:[
+    {name:"Hackathon",group_name:"Technical",cap:12,min_hours:2,required_evidence:"Certificate",points_by_level:{Campus:8,National:15}},
+    {name:"Outreach",group_name:"Community",cap:10,min_hours:1,required_evidence:"Attendance",points_by_level:{Campus:5}},
+  ]};
+  const pub=await auth("post","/admin/rules/publish","admin").send({definition:JSON.stringify(spec)}).expect(201);
+  const rule=(await auth("get","/admin/rules","admin")).body.find(r=>r.id===pub.body.id);
+  const cat=rule.categories.find(c=>c.name==="Hackathon");
+  const create=async level=>(await auth("post","/student/claims","student").send({title:"Annual hackathon",organization:prefix,category_id:cat.id,level,hours:"8",start_date:"2027-05-01",end_date:"2027-05-01",request_leave:"true"}).expect(201)).body;
+  const gaps=await auth("get","/teacher/points-gaps","teacher").expect(200);
+  expect(gaps.body).toEqual(expect.arrayContaining([expect.objectContaining({target:10,verified:0})]));
+  const outside=await auth("get","/teacher/points-gaps","outside").expect(200);
+  expect(outside.body.some(s=>s.id===accounts.student.user.id)).toBe(false);
+  await auth("get","/admin/attention","teacher").expect(403);
+  const attention=await auth("get","/admin/attention","admin").expect(200);
+  expect(attention.body).toMatchObject({missing_rules:expect.any(Number),claims:expect.any(Number),failed_email:expect.any(Number)});
+  const first=await create("Campus");
+  const review=(id,action,who="teacher")=>auth("post","/teacher/claims/"+id+"/"+action,who);
+  const proof=async id=>{
+    await auth("post","/student/claims/"+id+"/proof","student").attach("file",Buffer.from("%PDF-1.4 sample"),"proof.pdf").expect(204);
+    await auth("post","/student/claims/"+id+"/submit","student").expect(204);
+  };
+  await review(first.id,"approve").expect(400);
+  await proof(first.id);
+  const row=(await auth("get","/teacher/claims","teacher")).body.find(c=>c.id===first.id);
+  expect(row.file_hash).toMatch(/^[a-f0-9]{64}$/);
+  await auth("get",row.file_url,"outside").expect(404);
+  await review(first.id,"approve","outside").expect(404);
+  await review(first.id,"reject").send({remark:" "}).expect(400);
+  await review(first.id,"approve").expect(200);
+  expect((await auth("get","/student/requests","student")).body.find(r=>r.id===first.leave_request_id).status).toBe("pending");
+  const higher=await create("National");
+  await proof(higher.id);
+  await auth("post","/teacher/claims/bulk/verify","teacher").send({ids:higher.id}).expect(409);
+  await review(higher.id,"approve").expect(200);
+  const summary=async()=>(await auth("get","/student/passport","student").expect(200)).body;
+  let passport=await summary();
+  expect(passport.summary).toMatchObject({verified_total:12,eligible:false});
+  expect(passport.claims.find(c=>c.id===first.id).status).toBe("revoked");
+  expect(passport.ledger.reduce((n,l)=>n+l.points_delta,0)).toBe(12);
+  const username = "passport"+prefix.slice(0,8);
+  await auth("put","/student/portfolio","student").send({username,visible:"true"}).expect(204);
+  await auth("put","/student/certificates/"+higher.certificate_id+"/visibility","student").send({value:"true"}).expect(204);
+  async function checkLinkedRecords(points) {
+    const verified = points > 0;
+    const status = verified ? "approved" : "revoked";
+    const trust = verified ? "Faculty-verified" : "Self-declared";
+    const leaves = (await auth("get","/student/requests","student").expect(200)).body;
+    expect(leaves.find(r=>r.id===higher.leave_request_id)).toMatchObject({status:"pending",activity_status:status,activity_points:points});
+    const records = (await auth("get","/student/certificates","student").expect(200)).body;
+    const certificate = records.find(c=>c.id===higher.certificate_id);
+    expect(certificate.trust_level).toBe(trust);
+    const portfolio = (await http.get("/api/public/portfolio/"+username).expect(200)).body;
+    expect(portfolio.profile.verified_total).toBe(points);
+    const published = portfolio.certificates.rows.find(c=>c.verify_code===certificate.verify_code);
+    expect(published.trust_level).toBe(trust);
+    expect(Boolean(published.revoked_at)).toBe(!verified);
+    const publicClaim=(await http.get("/api/public/verify/"+higher.verify_code).expect(200)).body;
+    expect(publicClaim).toMatchObject({points_awarded:points,trust_level:trust});
+    const report=await auth("get","/admin/export/accreditation/csv","admin").expect(200);
+    const cohort=report.text.split("\r\n").filter(line=>line.includes(prefix+'"') && line.includes('"Hackathon"'));
+    if (verified) expect(cohort).toEqual([expect.stringContaining('"1","12"')]);
+    else expect(cohort).toHaveLength(0);
+    const written = jest.spyOn(PDFDocument.prototype,"text");
+    try {
+      const request={certificate_ids:higher.certificate_id,certificates:"outdated cached text"};
+      const pdf=await auth("post","/student/resume.pdf","student").send(request).expect(200);
+      expect(pdf.body.subarray(0,4).toString()).toBe("%PDF");
+      expect(written.mock.calls.some(([s])=>String(s).includes(verified?"[Faculty-verified]":"[Verification revoked]"))).toBe(true);
+      expect(written.mock.calls.some(([s])=>String(s).includes(request.certificates))).toBe(false);
+      written.mockClear();
+      await auth("post","/student/resume.pdf","peer").send(request).expect(200);
+      expect(written.mock.calls.some(([s])=>String(s).includes("Annual hackathon"))).toBe(false);
+    } finally { written.mockRestore(); }
+  }
+  await checkLinkedRecords(12);
+  const duplicate=await create("National");await proof(duplicate.id);
+  await review(duplicate.id,"approve").expect(409);
+  await auth("get","/student/passport.pdf","student").expect(200);
+  const {rows:[issued]}=await pool.query("SELECT code FROM passport_statements WHERE user_id=$1 ORDER BY issued_at DESC LIMIT 1",[accounts.student.user.id]);
+  const verify=()=>http.get("/api/public/verify/"+issued.code).expect(200);
+  const current=(await verify()).body;
+  expect(current.current).toBe(true);expect(current).not.toHaveProperty("holder");expect(current).not.toHaveProperty("usn");
+  await auth("post","/admin/rules/publish","admin").send({definition:JSON.stringify({...rule,categories:rule.categories.map(c=>({...c,cap:3}))})}).expect(201);
+  passport=await summary();
+  expect(passport.summary.verified_total).toBe(12);
+  expect((await verify()).body.current).toBe(false);
+  await review(higher.id,"revoke").send({remark:"Organizer corrected result"}).expect(200);
+  await checkLinkedRecords(0);
+  expect((await summary()).summary.verified_total).toBe(0);
+},30000);
 test("CSV preview and confirm, course bookmarks, suspension and institute restore", async () => {
   const email = "import" + prefix + "@example.test",
     csv = Buffer.from(

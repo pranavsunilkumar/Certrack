@@ -1,4 +1,5 @@
 import {
+  Search, Menu, Bell as BellIcon, Upload, Globe,
   LayoutDashboard,
   Award,
   CalendarDays,
@@ -13,20 +14,23 @@ import {
   ChartLine,
   History,
   Archive,
-  List,
   LogOut,
+  ShieldCheck,
+  Scale,
 } from "lucide-react";
+import { ActivityPassport, TeacherClaims } from "./passport";
 import { initials } from "./overview";
 import { Overview } from "./overview";
 import { resetDemo } from "./demo";
 import { DeleteDialog } from "./components/ui/alert-dialog";
 import { toast } from "sonner";
-import { Feed } from "./showcase";
+import { Feed, PortfolioSettings } from "./showcase";
 import { VerificationBanner } from "./session-ui";
 import { Audit, Deleted, Calendar, StudentDetail } from "./power";
 import { Bell } from "./convenience";
-import { Decision } from "./workflow";
-import { useState, useEffect, lazy, Suspense } from "react";
+import { ThemeSelect } from "./theme";
+import { Modal, Decision } from "./workflow";
+import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import {
   Link,
   Navigate,
@@ -55,11 +59,12 @@ const Admin = lazy(() =>
     default: ({ tab }: { tab: string }) => {
       const View =
         {
-          "Courses and contests": () => <Feed admin />,
-          "Audit log": Audit,
-          "Recently deleted": Deleted,
+          Feed: () => <Feed admin />,
+          Audit: Audit,
+          Deleted: Deleted,
           Dashboard: m.Dashboard,
-          "All requests": m.AllRequests,
+          Rules: m.RulesEngine,
+          Requests: m.AllRequests,
           Institutes: m.Institutes,
           Users: m.Users,
           Analytics: m.AnalyticsPage,
@@ -68,71 +73,84 @@ const Admin = lazy(() =>
     },
   })),
 );
-const tabs = {
-  student: [
-    "Overview",
-    "Certificates",
-    "Leave / event requests",
-    "Courses and contests",
-    "Resume builder",
-    "Profile",
-  ],
-  teacher: [
-    "Overview",
-    "Pending",
-    "Approved",
-    "Rejected",
-    "Students",
-    "Calendar",
-    "Profile",
-  ],
-  admin: [
-    "Overview",
-    "All requests",
-    "Institutes",
-    "Users",
-    "Analytics",
-    "Audit log",
-    "Recently deleted",
-    "Courses and contests",
-    "Profile",
-  ],
+const groups = {
+  student: {
+    Workspace: ["Overview", "Passport", "Requests"],
+    Records: ["Certificates", "Import"],
+    Career: ["Resume", "Courses", "Portfolio"],
+    System: ["Notifications", "Profile"],
+  },
+  teacher: {
+    Workspace: ["Overview", "Claims", "Students"],
+    Leave: ["Pending", "Approved", "Rejected", "Calendar"],
+    System: ["Notifications", "Profile"],
+  },
+  admin: {
+    Workspace: ["Overview", "Requests", "Users", "Institutes"],
+    Management: ["Rules", "Analytics"],
+    System: ["Audit", "Deleted", "Feed", "Notifications", "Profile"],
+  },
 };
+const titles: Record<string, string> = {
+  Overview: "Home", Passport: "Activity Passport", Certificates: "Certificate vault",
+  Import: "Import past certificates", Courses: "Courses and contests", Resume: "Resume and skill gap",
+  Pending: "Waiting for review", Approved: "Approved leave", Rejected: "Declined leave",
+  Claims: "Activity reviews", Deleted: "Restore deleted items", Audit: "Audit log",
+  Feed: "Feed management", Portfolio: "Public portfolio", Rules: "Activity rules",
+};
+const title = (tab: string) => titles[tab] || tab;
 const tabInfo = {
-  Overview: [LayoutDashboard, "Your recent activity and next steps."],
+  Import: [Upload, "Choose saved certificates to submit for activity points."],
+  Portfolio: [Globe, "Choose what others can see on your public profile."],
+  Notifications: [BellIcon, "Read updates about your records and requests."],
+  Overview: [LayoutDashboard, "Your progress, next steps, and verified record."],
+  Passport: [
+    ShieldCheck,
+    "Track graduation activity points, category caps, and verified ledger.",
+  ],
   Certificates: [
     Award,
-    "Manage credentials, verification links and expiry dates.",
+    "Manage credentials, trust labels, verification links, and expiry dates.",
   ],
-  "Leave / event requests": [
+  Requests: [
     CalendarDays,
-    "Track your balance and follow each decision.",
+    "Track your leave balance, event requests, and decisions.",
   ],
-  "Courses and contests": [
+  Courses: [
     BookOpen,
     "Browse learning opportunities and upcoming competitions.",
   ],
-  "Resume builder": [FileText, "Build your resume from your academic record."],
+  Resume: [FileText, "Build your resume from your verified academic record."],
   Profile: [UserRound, "Manage your personal and academic details."],
-  Pending: [Clock, "Review requests awaiting a decision."],
+  Claims: [
+    ShieldCheck,
+    "Verify activity claims, check duplicate file hashes, and award points.",
+  ],
+  Pending: [Clock, "Review leave requests awaiting a decision."],
   Approved: [CheckCheck, "Browse approved leave and event requests."],
   Rejected: [XCircle, "Review declined requests and decision notes."],
-  Students: [Users, "Explore student records in your department."],
+  Students: [Users, "Explore student records and activity statements."],
   Calendar: [CalendarDays, "See approved absences by date."],
-  "All requests": [List, "Monitor requests and notify students."],
+  Rules: [
+    Scale,
+    "Configure graduation rule sets, category caps, and accreditation exports.",
+  ],
   Institutes: [School, "Maintain institutes and their leave policies."],
   Users: [Users, "Manage accounts and teaching roles."],
   Analytics: [ChartLine, "Explore activity and approval trends."],
-  "Audit log": [History, "Inspect recent administrative activity."],
-  "Recently deleted": [Archive, "Review records available for restoration."],
+  Audit: [History, "Inspect recent administrative activity."],
+  Deleted: [Archive, "Review records available for restoration."],
+  Feed: [BookOpen, "Manage courses and contests feed."],
 } as const;
-const slug = (tab: string) =>
-  ({
-    "Leave / event requests": "requests",
-    "Resume builder": "resume",
-    "Courses and contests": "courses",
-    "All requests": "requests",
-  })[tab] || tab.toLowerCase().replaceAll(" ", "-");
+const slug = (tab: string) => tab.toLowerCase().replaceAll(" ", "-");
+const legacyTabMap: Record<string, string> = {
+  "Leave / event requests": "Requests",
+  "Resume builder": "Resume",
+  "Courses and contests": "Courses",
+  "All requests": "Requests",
+  "Audit log": "Audit",
+  "Recently deleted": "Deleted",
+};
 function Queue({ status }: { status: string }) {
   const { version, change } = useChange();
   const [filters, set] = useState({ q: "", from: "", to: "", type: "" }),
@@ -253,75 +271,50 @@ function Queue({ status }: { status: string }) {
     </>
   );
 }
-function QuickSearch({ role }: { role: string }) {
-  const [open, setOpen] = useState(false);
+function PageMenu({ role, close, searching }: {
+  role: User["role"];
+  close: () => void;
+  searching: boolean;
+}) {
   const [query, setQuery] = useState("");
-  const navigate = useNavigate();
-
+  const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    function handleKey(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-        e.preventDefault();
-        setOpen((o) => !o);
-      }
-      if (e.key === "Escape") setOpen(false);
-    }
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, []);
-
-  if (!open) return null;
-
-  const items = (tabs[role as keyof typeof tabs] || []).map((t) => ({
-    label: t,
-    path: "/" + role + "/" + slug(t),
-    icon: tabInfo[t as keyof typeof tabInfo]?.[0],
-    desc: String(tabInfo[t as keyof typeof tabInfo]?.[1] || ""),
-  }));
-
-  const filtered = query
-    ? items.filter((i) => i.label.toLowerCase().includes(query.toLowerCase()))
-    : items;
+    if (searching) input.current?.focus();
+  }, [searching]);
+  const navigate = useNavigate();
+  const matches = (tab: string) => (title(tab) + " " + tab)
+    .toLowerCase().includes(query.trim().toLowerCase());
+  const sections = Object.entries(groups[role]).map(([name, items]) => ({
+    name, items: items.filter(matches),
+  })).filter(group => group.items.length > 0);
 
   return (
-    <>
-      <div className="overlay" onClick={() => setOpen(false)} />
-      <div className="dialog quick-search" role="dialog" aria-label="Quick navigation">
-        <input
-          autoFocus
-          placeholder="Search pages… (Esc to close)"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && filtered.length) {
-              navigate(filtered[0].path);
-              setOpen(false);
-              setQuery("");
-            }
-          }}
-        />
-        <div className="stack" style={{ marginTop: "12px", gap: "4px" }}>
-          {filtered.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Link
-                key={item.label}
-                to={item.path}
-                onClick={() => { setOpen(false); setQuery(""); }}
-                className="quick-search-item"
-              >
-                {Icon && <Icon size={16} />}
-                <div>
-                  <strong>{item.label}</strong>
-                  <small>{item.desc}</small>
-                </div>
-              </Link>
-            );
-          })}
-          {!filtered.length && <p>No matching pages.</p>}
-        </div>
-      </div>
-    </>
+    <Modal title={searching ? "Search pages" : "All pages"} close={close}>
+      {searching && (
+        <label>
+          Page name
+          <input ref={input} value={query} onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" && sections.length) {
+                navigate("/" + role + "/" + slug(sections[0].items[0]));
+                close();
+              }
+            }}
+          />
+        </label>
+      )}
+      <nav className="menu-links" aria-label="Available pages">
+        {sections.map(group => (
+          <section key={group.name}>
+            <h2>{group.name}</h2>
+            {group.items.map(t => (
+              <Link key={t} to={"/" + role + "/" + slug(t)} onClick={close}>{title(t)}</Link>
+            ))}
+          </section>
+        ))}
+      </nav>
+      {!sections.length && <p>No matching pages. Try another name.</p>}
+    </Modal>
   );
 }
 
@@ -330,13 +323,25 @@ export function Portal({ user, demo }: { user: User; demo: boolean }) {
   const [name, setName] = useState(user.name),
     [search] = useSearchParams(),
     navigate = useNavigate();
-  const options = tabs[user.role],
+  const [menu, setMenu] = useState<"search" | "more" | null>(null);
+  useEffect(() => {
+    function shortcut(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setMenu(current => current === "search" ? null : "search");
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  const options = Object.values(groups[user.role]).flat(),
     segment = useParams()["*"] || "",
     saved = sessionStorage.getItem("certrack.tab." + user.role);
   const legacy = search.get("tab"),
+    mappedLegacy = legacy ? legacyTabMap[legacy] || legacy : null,
     tab =
       options.find((t) => slug(t) === segment) ||
-      options.find((t) => t === legacy) ||
+      options.find((t) => t === mappedLegacy) ||
       options.find((t) => !segment && !legacy && slug(t) === saved) ||
       "Overview";
   useEffect(() => {
@@ -365,6 +370,9 @@ export function Portal({ user, demo }: { user: User; demo: boolean }) {
   }
   let view;
   if (tab === "Overview") view = <Overview user={user} />;
+  else if (tab === "Notifications") view = <Bell full />;
+  else if (tab === "Portfolio") view = <PortfolioSettings />;
+  else if (tab === "Import") view = <ActivityPassport key="import" importOnly />;
   else if (user.role === "admin" && tab === "Profile")
     view = (
       <section className="panel liquid-glass">
@@ -388,7 +396,9 @@ export function Portal({ user, demo }: { user: User; demo: boolean }) {
     view = <Profile role={user.role} onName={updateName} />;
   else if (user.role === "teacher")
     view =
-      tab === "Calendar" ? (
+      tab === "Claims" ? (
+        <TeacherClaims />
+      ) : tab === "Calendar" ? (
         <Calendar />
       ) : tab === "Students" ? (
         <Loader<RecordItem[]> path="/teacher/students">
@@ -413,55 +423,35 @@ export function Portal({ user, demo }: { user: User; demo: boolean }) {
   else {
     const View =
       {
+        Passport: ActivityPassport,
         Certificates: Certificates,
-        "Leave / event requests": StudentRequests,
-        "Courses and contests": Courses,
-        "Resume builder": Resume,
+        Requests: StudentRequests,
+        Courses: Courses,
+        Resume: Resume,
       }[tab] || Certificates;
     view = <View />;
   }
+  function navLink(t: string, compact = false) {
+    const Icon = tabInfo[t as keyof typeof tabInfo][0];
+    return <Link key={t} aria-current={tab === t ? "page" : undefined} to={"/" + user.role + "/" + slug(t)}>
+      <Icon size={18} aria-hidden="true" />{compact && t === "Passport" ? "Passport" : compact && t === "Claims" ? "Reviews" : title(t)}
+    </Link>;
+  }
   return (
-    <>
-      <header className="topbar">
-        <Brand />
-        <nav className="tabs" aria-label={user.role + " portal"}>
-          {options.map((t) => {
-            const Icon = tabInfo[t as keyof typeof tabInfo][0];
-            return (
-              <Link
-                key={t}
-                aria-current={t === tab ? "page" : undefined}
-                to={"/" + user.role + "/" + slug(t)}
-              >
-                <Icon size={15} />
-                {t}
-              </Link>
-            );
-          })}
-        </nav>
-        <div className="actions">
-          <button
-            className="liquid-glass kbd-hint-btn"
-            onClick={() => {
-              window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
-            }}
-            aria-label="Quick search"
-            style={{ padding: '6px 12px', fontSize: '13px', gap: '4px' }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-            <span className="kbd-hint">⌘K</span>
-          </button>
-          <Bell />
-          <span className="avatar" aria-hidden="true">
-            {initials(name)}
-          </span>
-          <span className="account-name">{name}</span>
-          <Button onClick={() => void endSession()}>
-            <LogOut size={15} /> Log out
-          </Button>
-        </div>
-      </header>
-      <main className="portal wrap">
+    <div className="workspace-shell">
+      <a className="skip-link" href="#page-content">Skip to content</a>
+      <aside className="side-rail"><Brand />
+        <nav aria-label="Main navigation">{Object.entries(groups[user.role]).map(([group, items]) =>
+          <section key={group}><h2>{group}</h2>{items.map(t => navLink(t))}</section>
+        )}</nav>
+      </aside>
+      <div className="workspace-body">
+        <header className="workspace-bar">
+          <button onClick={() => setMenu("search")}><Search size={16} />Search <kbd>⌘ / Ctrl K</kbd></button>
+          <Bell /><ThemeSelect />
+          <Link className="profile-link" to={"/" + user.role + "/profile"}><UserRound size={16} />Profile</Link>
+        </header>
+      <main id="page-content" tabIndex={-1} className="portal wrap">
         {!demo && user.email_verified === false && <VerificationBanner />}
         {demo && (
           <details className="demo-banner liquid-glass">
@@ -481,27 +471,37 @@ export function Portal({ user, demo }: { user: User; demo: boolean }) {
         )}
         <header className="page-heading">
           <div className="row spread">
-            <h1>{tab}</h1>
+            <h1>{title(tab)}</h1>
             {user.role === "student" &&
-              ["Certificates", "Leave / event requests"].includes(tab) && (
+              ["Certificates", "Requests"].includes(tab) && (
                 <Link className="button liquid-glass" to={"?new=1"}>
                   <FileText size={15} />
                   {tab === "Certificates" ? "Add certificate" : "New request"}
                 </Link>
               )}
           </div>
-          <p>{tabInfo[tab as keyof typeof tabInfo][1]}</p>
+          <p>{tab === "Overview" ? {
+            student: "Check your points and see what needs your attention.",
+            teacher: "Review student claims and leave requests.",
+            admin: "Monitor records and manage your institution.",
+          }[user.role] : tabInfo[tab as keyof typeof tabInfo][1]}</p>
         </header>
         {view}
         {(tab === "Profile" ||
           (user.role === "admin" && tab === "Overview")) && (
+          <div className="row"><Button onClick={() => void endSession()}><LogOut size={15} />Log out</Button>
           <Button onClick={() => void endSession(true)}>
             Log out of all devices
-          </Button>
+          </Button></div>
         )}
         {student && <StudentDetail id={student} close={() => pick("")} />}
       </main>
-      <QuickSearch role={user.role} />
-    </>
+      </div>
+      <nav className="bottom-nav" aria-label="Mobile navigation">
+        {groups[user.role].Workspace.slice(0,3).map(t => navLink(t, true))}
+        <button onClick={() => setMenu("more")}><Menu size={18} />More</button>
+      </nav>
+      {menu && <PageMenu role={user.role} searching={menu === "search"} close={() => setMenu(null)} />}
+    </div>
   );
 }

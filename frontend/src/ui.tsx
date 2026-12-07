@@ -1,8 +1,9 @@
-import { Inbox, CalendarDays, UploadCloud } from "lucide-react";
+import { Inbox, CalendarDays, UploadCloud, Clock, CheckCircle, XCircle } from "lucide-react";
 import { useOffline } from "./session-ui";
 import { TagInput } from "./convenience";
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -11,8 +12,8 @@ import {
 import { Proof } from "./workflow";
 import { toast } from "sonner";
 import { api, errorText, type Fields, type RecordItem } from "./data";
-export function Panel({ children }: { children: ReactNode }) {
-  return <section className="panel liquid-glass">{children}</section>;
+export function Panel({ children, id, name }: { children: ReactNode; id?: string; name?: string }) {
+  return <section id={id} aria-label={name} ref={el=>{if(el && id && location.hash==="#"+id) el.scrollIntoView({block:"start"});}} className="panel liquid-glass">{children}</section>;
 }
 export function Empty({ children }: { children: ReactNode }) {
   return (
@@ -28,13 +29,15 @@ export function Button({
   children,
   onClick,
   disabled = false,
+  type,
 }: {
   children: ReactNode;
   onClick?: () => void;
   disabled?: boolean;
+  type?: "button" | "submit";
 }) {
   return (
-    <button className="liquid-glass" onClick={onClick} disabled={disabled}>
+    <button className="liquid-glass" type={type} onClick={onClick} disabled={disabled}>
       {children}
     </button>
   );
@@ -86,6 +89,7 @@ export function Loader<T>({
   if (result.error)
     return (
       <Panel>
+        <h2>Unable to load this record</h2>
         <p className="error" role="alert">
           {result.error}
         </p>
@@ -139,7 +143,7 @@ export type FormSpec = {
   required?: boolean;
   options?: string[];
 };
-function FileDrop({ name }: { name: string }) {
+function FileDrop({ name, errorId }: { name: string; errorId?: string }) {
   const input = useRef<HTMLInputElement>(null),
     [file, setFile] = useState<File>(),
     [url, setUrl] = useState("");
@@ -167,6 +171,8 @@ function FileDrop({ name }: { name: string }) {
       <UploadCloud size={20} /> Drop a file or browse
       <input
         ref={input}
+        aria-invalid={errorId ? true : undefined}
+        aria-describedby={errorId}
         type="file"
         name={name}
         accept={
@@ -204,7 +210,16 @@ export function Editor({
   onSave: (v: Fields, data: FormData) => Promise<boolean>;
 }) {
   const offline = useOffline();
+  const errorId = useId();
+  const needsReview = fields.length > 5;
+  const [review, setReview] = useState<Fields | null>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (review) reviewHeading.current?.focus();
+  }, [review]);
   const [error, setError] = useState(""),
+    [errorField, setErrorField] = useState(""),
     [days, setDays] = useState(0),
     [resetKey, reset] = useState(0);
   async function send(e: FormEvent<HTMLFormElement>) {
@@ -216,16 +231,23 @@ export function Editor({
         typeof v === "string" ? v.trim() : v.name,
       ]),
     ) as Fields;
-    if (fields.some((f) => f.required && !values[f.key])) {
-      setError("Complete the required fields.");
+    function invalid(key: string, message: string) {
+      setErrorField(key);
+      setError(message);
+      const control = form.elements.namedItem(key);
+      if (control instanceof HTMLElement) control.focus();
+    }
+    const missing = fields.find(f => f.required && !values[f.key]);
+    if (missing) {
+      invalid(missing.key, "Complete the required fields.");
       return;
     }
-    if (values.start_date && values.end_date < values.start_date) {
-      setError("End date must be on or after start date.");
+    if (values.start_date && values.end_date && values.end_date < values.start_date) {
+      invalid("end_date", "End date must be on or after start date.");
       return;
     }
     if (values.link && !/^https?:\/\//i.test(values.link)) {
-      setError("Enter an http or https certificate link.");
+      invalid("link", "Enter an http or https certificate link.");
       return;
     }
     setError("");
@@ -237,12 +259,17 @@ export function Editor({
           v.size > 5242880 ||
           !["application/pdf", "image/png", "image/jpeg"].includes(v.type)
         ) {
-          setError("Choose a PDF, JPG or PNG under 5 MB.");
+          invalid(key, "Choose a PDF, JPG or PNG under 5 MB.");
           return;
         }
         data.set(key === "thumbnail" ? "thumbnail" : "file", v);
       }
+    if (needsReview && !review) {
+      setReview(values);
+      return;
+    }
     if (await onSave(values, data)) {
+      setReview(null);
       form.reset();
       reset((k) => k + 1);
       setDays(0);
@@ -255,6 +282,7 @@ export function Editor({
         className="form-grid"
         onSubmit={send}
         onChange={(e) => {
+          if (e.target instanceof HTMLElement && e.target.getAttribute("name") === errorField) setError("");
           if (balance) {
             const data = new FormData(e.currentTarget);
             setDays(
@@ -267,24 +295,30 @@ export function Editor({
         }}
       >
         <fieldset disabled={offline} className="contents">
-          {fields.map(({ key, type = "text", required, options }) => (
+          {needsReview && !review && <p>Step 1 of 2 · Enter details</p>}
+          <div className="editor-fields" hidden={!!review}>
+          {fields.map(({ key, type = "text", required, options }) => {
+            const description = error && errorField === key ? errorId : undefined;
+            const validity = {"aria-invalid": description ? true : undefined, "aria-describedby": description};
+            return (
             <label key={key}>
               {label(key)}
               {required ? " *" : ""}
               {options ? (
-                <select name={key} defaultValue={initial[key]}>
+                <select {...validity} name={key} defaultValue={initial[key]}>
                   {options.map((o) => (
                     <option key={o}>{o}</option>
                   ))}
                 </select>
               ) : type === "file" ? (
-                <FileDrop key={resetKey} name={key} />
+                <FileDrop key={resetKey} name={key} errorId={description} />
               ) : type === "tags" ? (
                 <TagInput key={resetKey} name={key} />
               ) : type === "textarea" ? (
-                <textarea name={key} defaultValue={initial[key]} />
+                <textarea {...validity} name={key} defaultValue={initial[key]} />
               ) : (
                 <input
+                  {...validity}
                   type={type}
                   accept={
                     type === "file"
@@ -300,8 +334,16 @@ export function Editor({
                   }
                 />
               )}
+              {error && errorField === key && <small id={errorId} className="error" role="alert">{error}</small>}
             </label>
-          ))}
+          );})}
+          </div>
+          {review && <section className="review-summary">
+            <h3 ref={reviewHeading} tabIndex={-1}>Step 2 of 2 · Review details</h3>
+            <dl>{fields.filter(f => review[f.key]).map(f =>
+              <div key={f.key}><dt>{label(f.key)}</dt><dd>{review[f.key]}</dd></div>
+            )}</dl>
+          </section>}
           {balance && Number.isFinite(days) && days > 0 && (
             <p aria-live="polite">
               {days} {days === 1 ? "day" : "days"} requested
@@ -310,12 +352,18 @@ export function Editor({
           {balance && days + balance.used > balance.day_limit && (
             <p>This request would exceed your yearly limit.</p>
           )}
-          {error && (
+          {error && !errorField && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
-          <Button disabled={busy || offline}>{submit}</Button>
+          {review && <button type="button" disabled={busy} onClick={() => {
+            setReview(null);
+            requestAnimationFrame(() => reviewButton.current?.focus());
+          }}>Back to details</button>}
+          <button ref={reviewButton} className="liquid-glass" type="submit" disabled={busy || offline}>
+            {needsReview && !review ? "Review details" : submit}
+          </button>
         </fieldset>
       </form>
     </Panel>
@@ -325,8 +373,10 @@ export function Chips({
   options,
   value,
   set,
+  labels,
 }: {
   options: string[];
+  labels?: Record<string, string>;
   value: string;
   set: (v: string) => void;
 }) {
@@ -339,7 +389,7 @@ export function Chips({
           aria-pressed={o === value}
           onClick={() => set(o)}
         >
-          {o}
+          {labels?.[o] ?? o}
         </button>
       ))}
     </div>
@@ -353,10 +403,10 @@ export function RequestCard({
   children?: ReactNode;
 }) {
   return (
-    <Panel>
+    <Panel id={"request-"+r.id}>
       <div className="row spread">
         <h3>{r.event_name}</h3>
-        <span className={"badge liquid-glass " + r.status}>{r.status}</span>
+        <span className={"badge liquid-glass " + r.status}>{r.status==="pending"?<><Clock size={14}/>Waiting for teacher review</>:r.status==="approved"?<><CheckCircle size={14}/>Leave approved</>:r.status==="rejected"?<><XCircle size={14}/>Declined · read the teacher’s reason</>:r.status==="withdrawn"?<><XCircle size={14}/>Withdrawn by student</>:r.status}</span>
       </div>
       <div className="row">
         {r.student && (
@@ -376,12 +426,16 @@ export function RequestCard({
       <p>
         <CalendarDays size={15} /> {r.start_date?.slice(0, 10)} —{" "}
         {r.end_date?.slice(0, 10)} ·{" "}
-        {1 +
-          (Date.parse(r.end_date || "") - Date.parse(r.start_date || "")) /
-            86400000}{" "}
-        days
+        {(() => {
+          const days =
+            1 +
+            (Date.parse(r.end_date || "") - Date.parse(r.start_date || "")) /
+              86400000;
+          return `${days} ${days === 1 ? "day" : "days"}`;
+        })()}
       </p>
       {r.file_url && <Proof r={r} thumbnail />}{" "}
+      {r.activity_status && <p>{r.activity_status==="approved" ? "Verified activity · "+r.activity_points+" points" : r.activity_status==="rejected"?"Activity sent back":r.activity_status==="revoked"?"Activity verification revoked":"Activity points awaiting verification"}</p>}
       {r.remark && <blockquote>{r.remark}</blockquote>}
       {r.flags?.length ? (
         <p className="badge liquid-glass">Flagged · {r.flags.join(", ")}</p>

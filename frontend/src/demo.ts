@@ -7,11 +7,86 @@ import {
 } from "./demo-features";
 import type { User, RecordItem, Fields, Point, Session } from "./data";
 export type Owned = RecordItem & { user_id: string };
+export type DemoRuleSet = {
+  id: string;
+  institution: string;
+  name: string;
+  admission_batch: string;
+  student_type: "Regular" | "Lateral Entry";
+  total_required: number;
+  group_minimums: Record<string, number>;
+  version?: number;
+  is_active: boolean;
+};
+export type DemoRuleCategory = {
+  id: string;
+  rule_set_id: string;
+  group_name: string;
+  name: string;
+  points_by_level: Record<string, number>;
+  cap: number;
+  min_hours: number;
+  required_evidence: string;
+};
+export type DemoClaim = {
+  intake_stage?: "planned" | "proof" | "review";
+  rule_version?: number;
+  category_cap?: number;
+  minimum_hours?: number;
+  id: string;
+  user_id: string;
+  rule_set_id: string;
+  category_id: string;
+  title: string;
+  organization: string;
+  level: string;
+  start_date?: string;
+  end_date?: string;
+  hours: number;
+  file_url?: string;
+  file_name?: string;
+  file_type?: string;
+  file_size?: string;
+  file_hash?: string;
+  certificate_id?: string;
+  leave_request_id?: string;
+  status: "pending" | "approved" | "rejected" | "revoked";
+  trust_level: "Self-declared" | "Faculty-verified" | "Issuer-verified";
+  points_claimed: number;
+  points_awarded: number;
+  flags?: string[];
+  remark?: string;
+  verified_by?: string;
+  verifier?: string;
+  verified_at?: string;
+  revoked_at?: string;
+  revoke_reason?: string;
+  is_backfill?: boolean;
+  verify_code: string;
+  created_at: string;
+};
+export type DemoLedgerEntry = {
+  id: string;
+  user_id: string;
+  claim_id: string;
+  category_id: string;
+  points_delta: number;
+  reason: string;
+  verifier_name: string;
+  created_at: string;
+};
 export type Store = {
+  statements?: Record<string,{user_id:string; signature:string; issued_at:string; rule_version:number}>;
+  rule_versions?: (DemoRuleSet & {categories:DemoRuleCategory[]})[];
+  claim_files?: {claim_id:string;file_url?:string;file_hash?:string;certificate_id?:string}[];
   notices?: Fields[];
   feed?: Fields[];
   pins?: Record<string, string[]>;
   deleted?: { kind: string; row: Owned | RecordItem }[];
+  rule_sets?: DemoRuleSet[];
+  rule_categories?: DemoRuleCategory[];
+  claims?: DemoClaim[];
+  points_ledger?: DemoLedgerEntry[];
   users: User[];
   profiles: Record<string, Fields>;
   certificates: Owned[];
@@ -27,10 +102,21 @@ function save(db: Store) {
 }
 function database(): Store {
   const existing = localStorage.getItem(key);
-  if (existing) return JSON.parse(existing);
-  const db = seedDemo();
+  const db:Store = existing ? JSON.parse(existing) : seedDemo();
+  const sample=db.rule_sets?.find(r=>r.id==="11111111-1111-4111-8111-111111111101");
+  if(sample && !db.rule_sets?.some(r=>r.id==="sample-lateral")) {
+    db.rule_sets!.push({...sample,id:"sample-lateral",student_type:"Lateral Entry",total_required:75});
+    const cats=db.rule_categories || [];
+    cats.push(...cats.filter(c=>c.rule_set_id===sample.id).map(c=>({...c,id:c.id+"-lateral",rule_set_id:"sample-lateral"})));
+  } else if(existing) return db;
   save(db);
   return db;
+}
+export function canReadDemoFile(user:User,path:string) {
+  const db=database();
+  return [...db.certificates,...db.requests,...(db.claims || [])].some(r=>
+    (r.file_url===path || ("thumbnail_url" in r && r.thumbnail_url===path)) &&
+    (user.role==="admin" || r.user_id===user.id || (user.role==="teacher" && eligibleTeachers(db,r.user_id).some(t=>t.id===user.id))));
 }
 export async function resetDemo() {
   await (await import("./demo/files")).removeFiles();
@@ -83,12 +169,15 @@ export function demoApi(
     save(db);
     return value;
   };
+  const linked=new Map((db.claims||[]).map(c=>[c.leave_request_id,c]));
   const requests = db.requests.map((r) => ({
+    activity_status:linked.get(r.id)?.status,activity_points:linked.get(r.id)?.points_awarded,
     ...r,
     student: db.profiles[r.user_id]?.name,
   }));
   if (kind === "profile") {
     if (method === "PUT") {
+      if(role==="teacher" && b.department!==undefined && b.department.toLowerCase()!==db.profiles[user.id].department.toLowerCase())throw Error("Ask an admin to assign your review department.");
       db.profiles[user.id] = { ...db.profiles[user.id], ...b };
       db.users.find((u) => u.id === user.id)!.name = b.name;
       return finish(b);
@@ -115,6 +204,7 @@ export function demoApi(
           .split(",")
           .map((s) => s.trim().toLowerCase())
           .filter(Boolean),
+        trust_level: "Self-declared",
         verify_code: uid(),
         id: uid(),
         user_id: user.id,

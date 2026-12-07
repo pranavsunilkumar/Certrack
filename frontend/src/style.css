@@ -414,8 +414,28 @@ details p {
   padding: 4px 12px;
   border-radius: 99px;
   font-size: 13px;
-  text-transform: capitalize;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: 1px solid rgba(145, 121, 166, 0.2);
+}
+.trust-issuer {
+  color: #8FD778;
+  border-color: rgba(143, 215, 120, 0.35);
+  background: rgba(143, 215, 120, 0.08);
+}
+.trust-faculty {
+  color: #C793C0;
+  border-color: rgba(199, 147, 192, 0.35);
+  background: rgba(199, 147, 192, 0.08);
+}
+.trust-self {
+  color: #9DADBD;
+}
+.trust-revoked {
+  color: #ff9f9f;
+  border-color: rgba(255, 159, 159, 0.35);
+  background: rgba(255, 159, 159, 0.08);
 }
 .demo-banner {
   margin-top: 20px;
@@ -445,6 +465,8 @@ td,
 th {
   padding: 13px 16px;
   border-bottom: 1px solid #ffffff22;
+  overflow-wrap: normal;
+  word-break: normal;
 }
 th {
   font-weight: 500;
@@ -615,6 +637,17 @@ pre {
   background-color: hsl(201 100% 13% / 0.97);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+  max-width: min(100%, 94rem);
+  gap: 0.75rem;
+}
+.topbar svg {
+  flex-shrink: 0;
+}
+.account-name {
+  white-space: nowrap;
+  max-width: 14ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .topbar .tabs {
   display: flex;
@@ -633,6 +666,15 @@ pre {
   isolation: auto;
   box-shadow: none;
   border: 1px solid rgba(255, 255, 255, 0.06);
+  min-width: 0;
+}
+.topbar .tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  font-size: 13px;
+  flex-shrink: 0;
 }
 .topbar .tabs::-webkit-scrollbar { display: none; }
 .topbar .tabs::before { display: none; }
@@ -819,15 +861,15 @@ footer small {
   width: 20px;
   height: 20px;
 }
-.ring {
+.progress-ring {
   position: relative;
   display: inline-grid;
   place-items: center;
 }
-.ring small {
+.progress-ring small {
   position: absolute;
 }
-.ring svg {
+.progress-ring svg {
   width: 56px;
   height: 56px;
 }
@@ -848,8 +890,7 @@ footer small {
     grid-template-columns: 1fr;
   }
 }
-.portal.wrap,
-.topbar {
+.portal.wrap {
   max-width: 72rem;
   width: 100%;
   margin-inline: auto;

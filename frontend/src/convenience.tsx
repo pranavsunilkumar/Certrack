@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, errorText, session, type Fields } from "./data";
+import { api, session, errorText, type Fields } from "./data";
 import { toast } from "sonner";
 import { Button, Panel } from "./ui";
 export type Page<T> = { rows: T[]; total: number; page: number; limit: number };
@@ -37,6 +37,8 @@ export function Pager({
   ) : null;
 }
 export function Bell({ full = false }: { full?: boolean }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const listId = useId();
   const [tick, bump] = useState(0),
     [open, set] = useState(false),
     [q, search] = useState(""),
@@ -84,14 +86,14 @@ export function Bell({ full = false }: { full?: boolean }) {
         />
       )}
       {error ? (
-        <p role="alert">{error}</p>
+        <div><p role="alert">{error}</p><Button onClick={() => bump(n => n + 1)}>Try again</Button></div>
       ) : !data ? (
-        <div className="skeleton" />
+        <div className="skeleton" role="status" aria-label="Loading notifications" />
       ) : (
         <>
           {data.rows.map((r) => (
             <p key={r.id}>
-              <Link to={r.link}>
+              <Link to={r.link} onClick={() => set(false)}>
                 <strong>{r.title}</strong>
                 <br />
                 {r.body}
@@ -115,22 +117,23 @@ export function Bell({ full = false }: { full?: boolean }) {
           {full && <Pager page={page} set={go} total={data.total} />}
         </>
       )}
-      {!full && <Link to="/notifications">View all notifications</Link>}
+      {!full && <Link to="/notifications" onClick={() => set(false)}>View all notifications</Link>}
     </>
   );
-  if (full)
-    return (
-      <main className="wrap stack">
-        <Link to={"/" + session()?.user.role}>← Back to portal</Link>
-        <h1>Notifications</h1>
-        {session()?.demo && <span>Demo mode</span>}
-        <Panel>{contents}</Panel>
-      </main>
-    );
+  if (full) return <Panel>{contents}</Panel>;
   return (
-    <div className="bell">
+    <div className="bell" onBlur={e => {
+      if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) set(false);
+    }} onKeyDown={e => {
+      if (open && e.key === "Escape") {
+        set(false);
+        trigger.current?.focus();
+      }
+    }}>
       <button
+        ref={trigger}
         aria-label={"Notifications, " + (data?.unread || 0) + " unread"}
+        aria-controls={open ? listId : undefined}
         aria-expanded={open}
         className="liquid-glass"
         onClick={() => set(!open)}
@@ -146,10 +149,11 @@ export function Bell({ full = false }: { full?: boolean }) {
         >
           <path d="M4 17h16l-2-4v-3a6 6 0 0 0-12 0v3zM10 20h4" />
         </svg>
+        <span>Alerts</span>
         {!!data?.unread && <small>{data.unread}</small>}
       </button>
       {open && (
-        <aside className="bell-list liquid-glass stack">{contents}</aside>
+        <aside id={listId} aria-label="Recent notifications" className="bell-list liquid-glass stack">{contents}</aside>
       )}
     </div>
   );
@@ -170,7 +174,23 @@ export function Expiry({ date }: { date: string }) {
 }
 export async function download(path: string, filename: string, body?: Fields) {
   try {
-    const b = await api<Blob>(path, body ? "POST" : "GET", body);
+    let b: Blob;
+    if(session()?.demo && path.startsWith("/admin/export/accreditation/")) {
+      const rows=await api<Record<string,string|number>[]>(path);
+      const keys=["admission_batch","department","group_name","category","verified_claims","total_points"];
+      if(path.endsWith("/csv")) {
+        const quote=(value:unknown)=>'"'+String(value??"").replaceAll('"','""')+'"';
+        b=new Blob([[keys.join(","),...rows.map(r=>keys.map(k=>quote(r[k])).join(","))].join("\r\n")],{type:"text/csv"});
+      } else {
+        const {jsPDF}=await import("jspdf");
+        const doc=new jsPDF();let y=20;
+        doc.text("Activity points by cohort",14,y);doc.setFontSize(10);
+        for(const row of rows){for(const line of doc.splitTextToSize(keys.map(k=>row[k]).join(" | "),180)){
+          y+=6;if(y>275){doc.addPage();y=20;}doc.text(line,14,y);
+        }}
+        b=doc.output("blob");
+      }
+    } else b = await api<Blob>(path, body ? "POST" : "GET", body);
     const url = URL.createObjectURL(b),
       a = document.createElement("a");
     a.href = url;

@@ -1,3 +1,4 @@
+export { RulesEngine } from "./passport";
 import { School } from "lucide-react";
 import { Modal } from "./workflow";
 import {
@@ -108,7 +109,7 @@ export function Users() {
     <>
       <Chips value={role} set={set} options={roles} />
       <ExportButtons kind="users" filters={{ role }} />
-      <details>
+      <details open={new URLSearchParams(location.search).get("import")==="1" || undefined}>
         <summary>Import students from CSV</summary>
         <ImportStudents />
       </details>
@@ -238,24 +239,24 @@ function Chart({ title, data }: { title: string; data: Point[] }) {
               <BarChart data={data} margin={{ left: -25, right: 10, top: 10 }}>
                 <XAxis
                   dataKey="label"
-                  tick={{ fill: "#becbd1", fontSize: 11 }}
+                  tick={{ fill: "var(--subtle)", fontSize: "var(--help)" }}
                 />
                 <YAxis
                   allowDecimals={false}
-                  tick={{ fill: "#becbd1", fontSize: 11 }}
+                  tick={{ fill: "var(--subtle)", fontSize: "var(--help)" }}
                 />
                 <Tooltip
                   contentStyle={{
-                    background: "hsl(210 30% 15%)",
-                    border: "1px solid rgba(145, 121, 166, 0.3)",
-                    borderRadius: 12,
+                    background: "var(--surface)",
+                    border: "1px solid var(--line)",
+                    borderRadius: "var(--radius)",
                   }}
-                  cursor={{ fill: "rgba(145, 121, 166, 0.1)" }}
+                  cursor={{ fill: "var(--selected)" }}
                 />
                 <Bar
                   name="Count"
                   dataKey="value"
-                  fill="#9179A6"
+                  fill="var(--action)"
                   radius={[4, 4, 0, 0]}
                   maxBarSize={44}
                 />

@@ -2,8 +2,7 @@ import { transaction, logEvent } from "./db.js";
 import { sendMail } from "./mailer.js";
 import { storeFile, removeFile } from "./storage.js";
 export const departmentSQL = `SELECT t.user_id,t.is_hod,t.department FROM teacher_profiles t JOIN users tu ON tu.id=t.user_id AND tu.is_active
- JOIN student_profiles s ON s.user_id=$1 WHERE (s.department<>'' AND lower(t.department)=lower(s.department)) OR NOT EXISTS
- (SELECT 1 FROM teacher_profiles m JOIN users mu ON mu.id=m.user_id AND mu.is_active WHERE s.department<>'' AND lower(m.department)=lower(s.department))`;
+ JOIN student_profiles s ON s.user_id=$1 WHERE s.department<>'' AND lower(t.department)=lower(s.department)`;
 export const visible = (student, teacher) =>
   "EXISTS(SELECT 1 FROM (" +
   departmentSQL.replace("$1", student) +
@@ -40,14 +39,19 @@ export async function createRecord(req, kind, values, sql) {
         await db.query(
           "UPDATE " +
             table +
-            " SET file_url=$1,file_name=$2,file_size=$3,file_type=$4 WHERE id=$5",
-          [file.url, file.name, file.size, file.type, r.id],
+            " SET file_url=$1,file_name=$2,file_size=$3,file_type=$4" +
+            (kind === "certificate" ? ",file_hash=$6" : "") +
+            " WHERE id=$5",
+          kind === "certificate"
+            ? [file.url, file.name, file.size, file.type, r.id, file.hash]
+            : [file.url, file.name, file.size, file.type, r.id],
         );
         Object.assign(r, {
           file_url: file.url,
           file_name: file.name,
           file_type: file.type,
           file_size: file.size,
+          ...(kind === "certificate" ? { file_hash: file.hash } : {}),
         });
       }
       await logEvent(
@@ -78,7 +82,19 @@ export async function createRecord(req, kind, values, sql) {
         r.tags = tags;
       }
       if (kind === "request") {
-        const {
+        await applyLeaveChecks(db,r);
+      }
+      if (kind === "request")
+        await recordActivity(db, r, "new_request", "New request", r.event_name);
+      return r;
+    });
+  } catch (e) {
+    await Promise.all([removeFile(file), removeFile(thumbnail)]);
+    throw e;
+  }
+}
+export async function applyLeaveChecks(db,r) {
+const {
           rows: [info],
         } = await db.query(
           `SELECT EXISTS(SELECT 1 FROM leave_requests WHERE user_id=$1 AND id<>$2 AND status<>'rejected' AND start_date<=$4::date AND end_date>=$3::date) overlap,
@@ -94,15 +110,6 @@ export async function createRecord(req, kind, values, sql) {
           "UPDATE leave_requests SET flags=$1,balance_warning=$2 WHERE id=$3",
           [r.flags, r.balance_warning, r.id],
         );
-      }
-      if (kind === "request")
-        await recordActivity(db, r, "new_request", "New request", r.event_name);
-      return r;
-    });
-  } catch (e) {
-    await Promise.all([removeFile(file), removeFile(thumbnail)]);
-    throw e;
-  }
 }
 export async function recordActivity(db, r, type, title, body) {
   const teacherSide = ["new_request", "withdrawn"].includes(type);

@@ -117,7 +117,7 @@ export function installTools(api, { route, fail, field, requestsSQL }) {
     "/admin/users/:id",
     route(async (req, res) => {
       const action = z
-        .enum(["deactivate", "reactivate", "hod", "institute", "reset"])
+        .enum(["deactivate", "reactivate", "hod", "institute", "department", "cohort", "reset"])
         .parse(req.body.action);
       await transaction(async (db) => {
         const {
@@ -152,6 +152,18 @@ export function installTools(api, { route, fail, field, requestsSQL }) {
             "UPDATE teacher_profiles SET is_hod=$1 WHERE user_id=$2",
             [z.enum(["true", "false"]).parse(req.body.value) === "true", u.id],
           );
+        }
+        if(action==="department"){
+          if(u.role==="admin")fail(400,"Choose a student or teacher.");
+          const department=z.string().trim().min(1).max(200).parse(req.body.value);
+          if(u.role==="teacher" && (await db.query("SELECT 1 FROM teacher_profiles WHERE user_id=$1 AND is_hod AND lower(department)<>lower($2)",[u.id,department])).rowCount)fail(409,"Remove the HOD assignment before changing departments.");
+          await db.query("UPDATE "+table+" SET department=$1 WHERE user_id=$2",[department,u.id]);
+        }
+        if (action === "cohort") {
+          if(u.role!=="student")fail(400,"Choose a student.");
+          const batch=z.string().trim().min(1).max(80).parse(req.body.admission_batch);
+          const type=z.enum(["Regular","Lateral Entry"]).parse(req.body.student_type);
+          await db.query("UPDATE student_profiles SET admission_batch=$1,student_type=$2 WHERE user_id=$3",[batch,type,u.id]);
         }
         if (action === "institute") {
           if (u.role === "admin") fail(400, "Select a student or teacher");

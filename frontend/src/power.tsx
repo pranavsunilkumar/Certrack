@@ -10,9 +10,14 @@ import {
   label,
 } from "./ui";
 import { api, errorText, type RecordItem, type Fields } from "./data";
+import { toast } from "sonner";
 import { Modal } from "./workflow";
 import { Pager, download, type Page } from "./convenience";
-import { toast } from "sonner";
+import {
+  downloadPassportStatement,
+  TrustBadge,
+  type PassportData,
+} from "./passport";
 export function Listing<T>({
   path,
   children,
@@ -105,6 +110,8 @@ export function Calendar() {
                   <button
                     className="liquid-glass"
                     title={r?.names || "No approved leaves"}
+                    aria-label={date + " · " + (r?.count || 0) + " on leave"}
+                    aria-pressed={day === date}
                     key={date}
                     onClick={() => pick(date)}
                   >
@@ -114,7 +121,7 @@ export function Calendar() {
                 );
               })}
             </div>
-            <p>
+            <p aria-live="polite">
               {day
                 ? d.rows.find((r) => r.day === day)?.names ||
                   "No approved leaves on this day."
@@ -152,6 +159,7 @@ export function StudentDetail({
         profile: Fields;
         certificates: Page<RecordItem>;
         requests: Page<RecordItem>;
+        passport?: PassportData["summary"];
       }>
         path={
           "/teacher/students/" +
@@ -162,7 +170,60 @@ export function StudentDetail({
       >
         {(d) => (
           <div className="stack">
-            <h3>{d.profile.name}</h3>
+            <div className="row spread">
+              <h3>{d.profile.name}</h3>
+              <Button
+                onClick={() =>
+                  void downloadPassportStatement(
+                    {
+                      ruleSet: {
+                        id: "1",
+                        institution: d.profile.institute || "DSATM",
+                        name: "AICTE Activity Points",
+                        admission_batch: d.profile.admission_batch || "2023",
+                        student_type: "Regular",
+                        total_required: d.passport?.total_required || 100,
+                        group_minimums: {},
+                      },
+                      student: {
+                        admission_batch: d.profile.admission_batch || "2023",
+                        student_type: d.profile.student_type || "Regular",
+                        statement_code: d.profile.statement_code || id,
+                      },
+                      claims: [],
+                      ledger: [],
+                      summary: d.passport || {
+                        categories: [],
+                        groups: [],
+                        verified_total: 0,
+                        pending_total: 0,
+                        total_required: 100,
+                        gap: 100,
+                        eligible: false,
+                      },
+                    },
+                    d.profile,
+                    "/teacher/students/" + id + "/passport.pdf",
+                  )
+                }
+              >
+                Points Statement PDF
+              </Button>
+            </div>
+            {d.passport && (
+              <Panel>
+                <strong>
+                  Activity Points: {d.passport.verified_total} /{" "}
+                  {d.passport.total_required}
+                </strong>
+                <progress
+                  aria-label="Student activity points"
+                  value={d.passport.verified_total}
+                  max={Math.max(1, d.passport.total_required)}
+                  style={{ marginTop: "8px" }}
+                />
+              </Panel>
+            )}
             {Object.entries(d.profile)
               .filter(([k, v]) => k !== "name" && v)
               .map(([k, v]) => (
@@ -172,9 +233,12 @@ export function StudentDetail({
               ))}
             <h3>Certificates</h3>
             {d.certificates.rows.map((c) => (
-              <p key={c.id}>
-                {c.name} · {c.organization}
-              </p>
+              <div key={c.id} className="row spread">
+                <span>
+                  {c.name} · {c.organization}
+                </span>
+                <TrustBadge level={c.trust_level} verifier={c.verifier} />
+              </div>
             ))}
             {!d.certificates.total && <p>No certificates yet.</p>}
             <h3>Request history</h3>
@@ -387,6 +451,7 @@ export function ManageUser({
 }) {
   const [open, set] = useState(false),
     [action, select] = useState("reset"),
+    [studentType,setStudentType]=useState("Regular"),
     [value, update] = useState(""),
     [busy, wait] = useState(false);
   return (
@@ -401,6 +466,7 @@ export function ManageUser({
               try {
                 await api("/admin/users/" + u.id, "PUT", {
                   action,
+                  ...(action==="cohort"?{admission_batch:value,student_type:studentType}:{}),
                   value: action === "hod" ? String(!u.is_hod) : value,
                 });
                 refresh();
@@ -421,8 +487,9 @@ export function ManageUser({
                   {u.is_active ? "Deactivate" : "Reactivate"}
                 </option>
                 {u.role !== "admin" && (
-                  <option value="institute">Change institute</option>
+                  <><option value="institute">Change institute</option><option value="department">Assign department</option></>
                 )}
+                {u.role==="student" && <option value="cohort">Assign activity points cohort</option>}
                 {u.role === "teacher" && (
                   <option value="hod">
                     {u.is_hod ? "Remove HOD" : "Set as HOD"}
@@ -430,9 +497,10 @@ export function ManageUser({
                 )}
               </select>
             </label>
-            {action === "institute" && (
+            {action==="cohort" && <><label>Admission batch<input required value={value} onChange={e=>update(e.target.value)}/></label><label>Student type<select value={studentType} onChange={e=>setStudentType(e.target.value)}><option>Regular</option><option>Lateral Entry</option></select></label></>}
+            {(action === "institute" || action === "department") && (
               <label>
-                Institute name
+                {action === "department" ? "Department" : "Institute name"}
                 <input
                   required
                   value={value}

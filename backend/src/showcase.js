@@ -1,3 +1,4 @@
+import { checkStatement } from "./passport-rules.js";
 import { z } from "zod";
 import RSSParser from "rss-parser";
 import { pool } from "./db.js";
@@ -65,11 +66,35 @@ export function installShowcase(api, { route, fail }) {
       const {
         rows: [c],
       } = await pool.query(
-        "SELECT c.name,c.organization,c.issue_date,u.name holder FROM certificates c JOIN users u ON u.id=c.user_id AND u.is_active WHERE verify_code=$1 AND is_public AND deleted_at IS NULL",
+        `SELECT c.name,c.organization,c.issue_date,c.trust_level,c.verified_at,c.revoked_at,
+                u.name holder,v.name verifier
+         FROM certificates c
+         JOIN users u ON u.id=c.user_id AND u.is_active
+         LEFT JOIN users v ON v.id=c.verified_by
+         WHERE verify_code=$1 AND is_public AND deleted_at IS NULL`,
         [req.params.code],
       );
-      if (!c) fail(404, "This certificate is private or unavailable");
-      res.json(c);
+      if (c) return res.json({ kind: "certificate", ...c });
+
+      const {
+        rows: [cl],
+      } = await pool.query(
+        `SELECT c.title name,c.organization,c.end_date issue_date,c.trust_level,c.verified_at,c.revoked_at,
+                c.points_awarded,c.level,rc.name category_name,u.name holder,v.name verifier
+         FROM claims c
+         JOIN users u ON u.id=c.user_id AND u.is_active
+         JOIN rule_categories rc ON rc.id=c.category_id
+         LEFT JOIN users v ON v.id=c.verified_by
+         WHERE c.verify_code=$1 AND EXISTS(SELECT 1 FROM certificates cert WHERE cert.id=c.certificate_id AND cert.is_public AND cert.deleted_at IS NULL)`,
+        [req.params.code],
+      );
+      if (cl) return res.json({ kind: "claim", ...cl });
+
+      const statement=await checkStatement(req.params.code);
+      if(statement) return res.json(statement);
+      if((await pool.query("SELECT 1 FROM student_profiles WHERE statement_code=$1",[req.params.code])).rowCount)
+        return res.json({kind:"statement",current:false,legacy:true});
+      fail(404, "This certificate or statement is private or unavailable");
     }),
   );
   api.get(
@@ -78,16 +103,22 @@ export function installShowcase(api, { route, fail }) {
       const {
         rows: [p],
       } = await pool.query(
-        "SELECT s.user_id,u.name,s.details->>'bio' bio,s.details->>'skills' skills,s.details->>'linkedin' linkedin,s.details->>'github' github FROM student_profiles s JOIN users u ON u.id=s.user_id AND u.is_active WHERE lower(username)=lower($1) AND portfolio_public",
+        "SELECT s.user_id,u.name,s.details->>'bio' bio,s.details->>'skills' skills,s.details->>'linkedin' linkedin,s.details->>'github' github,s.details->>'institute' institute,s.details->>'roll_number' usn,(SELECT ps.code FROM passport_statements ps WHERE ps.user_id=s.user_id ORDER BY issued_at DESC LIMIT 1) statement_code FROM student_profiles s JOIN users u ON u.id=s.user_id AND u.is_active WHERE lower(username)=lower($1) AND portfolio_public",
         [req.params.username],
       );
       if (!p) fail(404, "Portfolio unavailable");
       const { user_id, ...profile } = p;
+      const {
+        rows: [pts],
+      } = await pool.query(
+        "SELECT coalesce(sum(points_awarded),0)::int verified_total,count(*)::int verified_count FROM claims WHERE user_id=$1 AND status='approved'",
+        [user_id],
+      );
       res.json({
-        profile,
+        profile: { ...profile, ...pts },
         certificates: await page(
           req,
-          "SELECT name,verify_code,organization,issue_date FROM certificates WHERE user_id=$1 AND is_public AND deleted_at IS NULL",
+          "SELECT c.name,c.verify_code,c.organization,c.issue_date,c.trust_level,c.revoked_at,CASE WHEN c.revoked_at IS NULL AND c.trust_level='Faculty-verified' THEN v.name END verifier FROM certificates c LEFT JOIN users v ON v.id=c.verified_by WHERE c.user_id=$1 AND c.is_public AND c.deleted_at IS NULL",
           [user_id],
           ["name", "organization"],
           "name,verify_code",

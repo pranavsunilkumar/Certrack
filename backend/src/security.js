@@ -70,7 +70,12 @@ export function security(app) {
   );
   const uploads = limiter(40);
   app.use(
-    ["/api/student/requests", "/api/student/certificates", "/api/admin/import"],
+    [
+      "/api/student/requests",
+      "/api/student/certificates",
+      "/api/student/claims",
+      "/api/admin/import",
+    ],
     (req, res, next) =>
       req.method === "POST" && req.is("multipart/form-data")
         ? uploads(req, res, next)

@@ -1,3 +1,4 @@
+import { TrustBadge } from "./passport";
 import { BookOpen, Trophy, Bookmark } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -127,7 +128,7 @@ export function PublicRecord({ portfolio = false }: { portfolio?: boolean }) {
     [q, search] = useState("");
   return (
     <main className="auth-screen">
-      <section className="auth-card liquid-glass stack">
+      <section className="auth-card public-record liquid-glass stack">
         <Brand />
         {portfolio ? (
           <Loader<{ profile: Fields; certificates: Page<RecordItem> }>
@@ -141,17 +142,33 @@ export function PublicRecord({ portfolio = false }: { portfolio?: boolean }) {
             {({ profile: p, certificates: c }) => (
               <>
                 <h1>{p.name}</h1>
+                {(p.institute || p.usn) && (
+                  <p className="muted">
+                    {[p.institute, p.usn].filter(Boolean).join(" · ")}
+                    {p.verified_total !== undefined
+                      ? ` · ${p.verified_total} verified activity pts`
+                      : ""}
+                  </p>
+                )}
                 <p>{p.bio}</p>
                 <p>{p.skills}</p>
-                {["linkedin", "github"].map(
-                  (k) =>
-                    /^https?:\/\//i.test(p[k]) && (
-                      <a key={k} href={p[k]} rel="noreferrer" target="_blank">
-                        {k === "github" ? "GitHub" : "LinkedIn"} ↗
-                      </a>
-                    ),
-                )}
+                <div className="row">
+                  {["linkedin", "github"].map(
+                    (k) =>
+                      /^https?:\/\//i.test(p[k]) && (
+                        <a key={k} href={p[k]} rel="noreferrer" target="_blank">
+                          {k === "github" ? "GitHub" : "LinkedIn"} ↗
+                        </a>
+                      ),
+                  )}
+                  {p.statement_code && (
+                    <Link to={"/verify/" + p.statement_code}>
+                      Verify activity statement ↗
+                    </Link>
+                  )}
+                </div>
                 <h3>Certificates</h3>
+                <label>Search certificates
                 <input
                   aria-label="Search public certificates"
                   placeholder="Search certificates"
@@ -161,11 +178,15 @@ export function PublicRecord({ portfolio = false }: { portfolio?: boolean }) {
                     go(1);
                   }}
                 />
+                </label>
                 {c.rows.length ? (
                   c.rows.map((r) => (
-                    <Link key={r.verify_code} to={"/verify/" + r.verify_code}>
-                      {r.name} · {r.organization}
-                    </Link>
+                    <div key={r.verify_code} className="row spread">
+                      <Link to={"/verify/" + r.verify_code}>
+                        {r.name} · {r.organization}
+                      </Link>
+                      <TrustBadge level={r.trust_level} verifier={r.verifier} revokedAt={r.revoked_at} />
+                    </div>
                   ))
                 ) : (
                   <p>No public certificates found.</p>
@@ -175,19 +196,43 @@ export function PublicRecord({ portfolio = false }: { portfolio?: boolean }) {
             )}
           </Loader>
         ) : (
-          <Loader<Fields>
+          <Loader<Fields & { verified_count?: number; verified_total?: number }>
             path={"/public/verify/" + encodeURIComponent(code || "")}
           >
-            {(r) => (
-              <>
-                <small>Recorded on CerTrack</small>
-                <h1>{r.name}</h1>
-                <p>{r.holder}</p>
-                <p>
-                  {r.organization} · {r.issue_date}
-                </p>
-              </>
-            )}
+            {(r) =>
+              r.kind === "statement" ? (
+                <>
+                  <h1>Activity points statement</h1>
+                  <p>{r.current ? "Current · This statement matches the verified record." : "Out of date · Ask the student for a new statement."}</p>
+                  {r.issued_at && <p>Issued {String(r.issued_at).slice(0,10)} · Rule version {r.rule_version}</p>}
+                </>
+              ) : (
+                <>
+                  <small>Recorded on CerTrack</small>
+                  <h1>{r.name}</h1>
+                  <p>{r.holder}</p>
+                  <p>
+                    {r.organization} · {r.issue_date}
+                  </p>
+                  <div className="row">
+                    <TrustBadge
+                      level={r.trust_level}
+                      verifier={r.verifier}
+                      revokedAt={r.revoked_at}
+                      revokeReason={r.revoke_reason}
+                    />
+                    {r.verifier && !r.revoked_at && r.trust_level==="Faculty-verified" && (
+                      <small className="muted">Verified by {r.verifier}</small>
+                    )}
+                  </div>
+                  {r.revoke_reason && (
+                    <blockquote className="error">
+                      Revoked: {r.revoke_reason}
+                    </blockquote>
+                  )}
+                </>
+              )
+            }
           </Loader>
         )}
       </section>
@@ -354,7 +399,7 @@ export function Gap({ job, skills }: { job?: Job; skills: string[] }) {
       <p>
         {covered} of {job.skills.length} skills covered
       </p>
-      <progress value={covered} max={job.skills.length} />
+      <progress aria-label="Skills covered for this role" value={covered} max={job.skills.length} />
       <p>
         {missing.length
           ? missing.map((s) => (

@@ -1,4 +1,5 @@
-import {installLanding} from './landing.js';
+import { installLanding } from './landing.js';
+import { installPassport } from "./passport.js";
 import { installShowcase, importFeed } from "./showcase.js";
 import {
   security,
@@ -232,7 +233,7 @@ api.get(
     const {
       rows: [f],
     } = await pool.query(
-      "SELECT file_type,file_name FROM (SELECT file_url,file_type,file_name,user_id FROM certificates WHERE deleted_at IS NULL UNION ALL SELECT thumbnail_url,thumbnail_type,thumbnail_name,user_id FROM certificates WHERE deleted_at IS NULL UNION ALL SELECT file_url,file_type,file_name,user_id FROM leave_requests) files WHERE file_url=$1 AND ($2::text<>'student' OR user_id=$3)",
+      `SELECT file_type,file_name FROM (SELECT file_url,file_type,file_name,user_id FROM certificates WHERE deleted_at IS NULL UNION ALL SELECT thumbnail_url,thumbnail_type,thumbnail_name,user_id FROM certificates WHERE deleted_at IS NULL UNION ALL SELECT file_url,file_type,file_name,user_id FROM leave_requests UNION ALL SELECT file_url,file_type,file_name,user_id FROM claims UNION ALL SELECT f.file_url,f.file_type,f.file_name,c.user_id FROM claim_files f JOIN claims c ON c.id=f.claim_id) files WHERE file_url=$1 AND (user_id=$3 OR $2='admin' OR ($2='teacher' AND ${visible("files.user_id","$3")}))`,
       ["/files/" + req.params.key, req.user.role, req.user.id],
     );
     if (!f) fail(404, "Attachment missing");
@@ -304,15 +305,8 @@ for (const [role, keys, table] of [
             "SELECT department,is_hod FROM teacher_profiles WHERE user_id=$1 FOR UPDATE",
             [req.user.id],
           );
-          if (
-            teacher?.is_hod &&
-            teacher.department.toLowerCase() !==
-              details.department.toLowerCase()
-          )
-            fail(
-              400,
-              "Ask an admin to remove the HOD assignment before changing departments",
-            );
+          if (teacher.department.trim().toLowerCase() !== details.department.trim().toLowerCase())
+            fail(403,"Ask an admin to assign your review department.");
         }
         await db.query("UPDATE users SET name=$1 WHERE id=$2", [
           name,
@@ -381,7 +375,7 @@ api.delete(
   }),
 );
 export const requestsSQL =
-  "SELECT r.*,u.name AS student,a.name AS approver FROM leave_requests r JOIN users u ON u.id=r.user_id LEFT JOIN users a ON a.id=r.approved_by ";
+  "SELECT r.*,u.name AS student,a.name AS approver,c.status activity_status,c.points_awarded activity_points FROM leave_requests r LEFT JOIN claims c ON c.leave_request_id=r.id JOIN users u ON u.id=r.user_id LEFT JOIN users a ON a.id=r.approved_by ";
 const ordered = " ORDER BY r.created_at DESC,r.id";
 api.get(
   "/student/requests",
@@ -513,6 +507,7 @@ api.post(
   }),
 );
 installLanding(api,route);
+installPassport(api, { route, fail, field });
 installShowcase(api, { route, fail });
 installSessions(api, { route, auth, fail });
 installTools(api, { route, field, fail, requestsSQL });

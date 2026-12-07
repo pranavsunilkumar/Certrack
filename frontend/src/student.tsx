@@ -1,9 +1,11 @@
+import { Lock } from "lucide-react";
+import { TrustBadge } from "./passport";
 import { Award, Pencil, UserRound, GraduationCap, Link2 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { Modal } from "./workflow";
 import { dayDiff, Ring, initials } from "./overview";
 import { label } from "./ui";
-import { session } from "./data";
+import { api, session } from "./data";
 import { toast } from "sonner";
 import {
   PortfolioSettings,
@@ -189,6 +191,8 @@ function ProfileForm({
                       />
                     ) : (
                       <input
+                        readOnly={role==="teacher" && k==="department"}
+                        title={role==="teacher" && k==="department"?"Assigned by an admin":undefined}
                         required={k === "name"}
                         type={
                           (
@@ -260,9 +264,10 @@ export function Certificates() {
     path = "/student/certificates";
   const { opened, toggle } = useComposer(),
     [sort, sortBy] = useState("Newest"),
-    [view, setView] = useState<RecordItem>();
+    [view, setView] = useState<RecordItem>(),
+    [editingCert, setEditingCert] = useState<RecordItem>();
   const [rev, bump] = useState(0);
-  const [q, search] = useState(""),
+  const [q, search] = useState(()=>new URLSearchParams(location.search).get("q") || ""),
     [tag, filter] = useState("");
   return (
     <div className="stack">
@@ -364,6 +369,12 @@ export function Certificates() {
                     )}
                     <h3>{r.name}</h3>
                     <p>{r.organization}</p>
+                    <TrustBadge
+                      level={r.trust_level}
+                      verifier={r.verifier}
+                      revokedAt={r.revoked_at}
+                      revokeReason={r.revoke_reason}
+                    />
                     {r.thumbnail_url && (
                       <Thumbnail
                         path={r.thumbnail_url}
@@ -385,6 +396,12 @@ export function Certificates() {
                     )}
                     <div className="row mt-4 certificate-actions">
                       <Button onClick={() => setView(r)}>View</Button>
+                      <Button onClick={() => setEditingCert(r)}>
+                        {r.trust_level && r.trust_level !== "Self-declared" && (
+                          <Lock size={13} />
+                        )}{" "}
+                        Edit
+                      </Button>
                       {r.is_public && (
                         <Button
                           onClick={() =>
@@ -447,6 +464,62 @@ export function Certificates() {
           )
         }
       </Loader>
+      {editingCert && (
+        <Modal
+          title="Edit certificate"
+          close={() => setEditingCert(undefined)}
+        >
+          {editingCert.trust_level &&
+            editingCert.trust_level !== "Self-declared" && (
+              <p className="badge liquid-glass error">
+                <Lock size={13} /> This certificate is{" "}
+                {editingCert.trust_level}. Editing returns it to Self-declared
+                and reverses linked points until re-verified.
+              </p>
+            )}
+          <form
+            className="stack"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const fd = new FormData(e.currentTarget);
+              const ok = await change(
+                path + "/" + editingCert.id,
+                "PUT",
+                {
+                  name: String(fd.get("name") || ""),
+                  organization: String(fd.get("organization") || ""),
+                  credential_id: String(fd.get("credential_id") || ""),
+                },
+                "Certificate updated",
+              );
+              if (ok) {
+                setEditingCert(undefined);
+                bump((n) => n + 1);
+              }
+            }}
+          >
+            <label>
+              Name *
+              <input name="name" required defaultValue={editingCert.name} />
+            </label>
+            <label>
+              Organization
+              <input
+                name="organization"
+                defaultValue={editingCert.organization || ""}
+              />
+            </label>
+            <label>
+              Credential ID
+              <input
+                name="credential_id"
+                defaultValue={editingCert.credential_id || ""}
+              />
+            </label>
+            <Button disabled={busy}>Save changes</Button>
+          </form>
+        </Modal>
+      )}
       {view && (
         <Modal
           title={view.name || "Certificate"}
@@ -626,6 +699,13 @@ export function StudentRequests() {
 export function Courses() {
   return <Feed />;
 }
+function certificateLines(records: RecordItem[]) {
+  return records.map(c => [
+    c.name, c.organization,
+    "[" + (c.revoked_at ? "Verification revoked" : c.trust_level || "Self-declared") + "]",
+  ].filter(Boolean).join(" · ")).join("\n");
+}
+
 function ResumeEditor({
   profile,
   certs,
@@ -658,9 +738,7 @@ function ResumeEditor({
   const picked = certs.filter((c) => selected.includes(c.id)),
     values = {
       ...draft,
-      certificates: picked
-        .map((c) => [c.name, c.organization].filter(Boolean).join(" · "))
-        .join("\n"),
+      certificates: certificateLines(picked),
     };
   const sections = [
     ["Summary", values.summary],
@@ -671,13 +749,21 @@ function ResumeEditor({
   ].filter(([, v]) => v.trim());
   async function exportPdf() {
     if (!session()?.demo) {
+      // Keep each selection field within the API's standard 16,000-character limit.
+      const ids = picked.map(c => c.id);
+      const selection: Fields = {certificate_ids:""};
+      for (let i=0; i<ids.length; i+=400) {
+        selection[i === 0 ? "certificate_ids" : "certificate_ids_"+i] = ids.slice(i,i+400).join(",");
+      }
       await download("/student/resume.pdf", "CerTrack-resume.pdf", {
-        ...values,
-        role,
+        name:values.name, education:values.education, summary:values.summary,
+        skills:values.skills, experience:values.experience, role, ...selection,
       });
       return;
     }
     try {
+      const current = await api<RecordItem[]>("/student/certificates");
+      const currentLines = certificateLines(current.filter(c => selected.includes(c.id)));
       const { jsPDF } = await import("jspdf");
       const doc = new jsPDF();
       let y = 22;
@@ -695,7 +781,9 @@ function ResumeEditor({
       }
       write(values.name, 24);
       write(role, 13);
-      for (const [heading, body] of sections) {
+      for (const [heading, text] of sections) {
+        const body = heading === "Certificates" ? currentLines : text;
+        if (!body.trim()) continue;
         write(heading, 14);
         write(body, 11);
       }
@@ -723,10 +811,17 @@ function ResumeEditor({
               {keys.map((k) => (
                 <label key={k}>
                   {label(k)}
-                  <textarea
-                    value={draft[k as keyof typeof draft]}
-                    onChange={(e) => set({ ...draft, [k]: e.target.value })}
-                  />
+                  {k === "name" ? (
+                    <input
+                      value={draft.name}
+                      onChange={(e) => set({ ...draft, name: e.target.value })}
+                    />
+                  ) : (
+                    <textarea
+                      value={draft[k as keyof typeof draft]}
+                      onChange={(e) => set({ ...draft, [k]: e.target.value })}
+                    />
+                  )}
                 </label>
               ))}
               {group === "Certificates" &&
@@ -744,7 +839,8 @@ function ResumeEditor({
                           )
                         }
                       />
-                      {c.name}
+                      <span>{c.name}</span>
+                      <TrustBadge level={c.trust_level} verifier={c.verifier} revokedAt={c.revoked_at} />
                     </label>
                   ))
                 ) : (

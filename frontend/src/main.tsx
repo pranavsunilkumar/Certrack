@@ -3,7 +3,8 @@ import { storeSession } from "./data";
 import { Footer, LandingNav, LandingSections } from "./landing";
 import { PublicRecord } from "./showcase";
 import { Access, Offline } from "./session-ui";
-import { Bell } from "./convenience";
+import { ThemeSelect, useRouteTheme } from "./theme";
+
 import { TokenPage } from "./workflow";
 import React from "react";
 import { createRoot } from "react-dom/client";
@@ -15,6 +16,7 @@ import {
   Navigate,
   useNavigate,
   useSearchParams,
+  useLocation,
 } from "react-router-dom";
 import { Toaster, toast } from "sonner";
 import { QRCodeSVG } from "qrcode.react";
@@ -22,6 +24,7 @@ import { api, login, roles, session, errorText, type Role } from "./data";
 import { Portal } from "./portal";
 import { Brand } from "./brand";
 import "./style.css";
+import "./workspace.css";
 
 const video =
   "https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260314_131748_f2ca2a28-fed7-44c8-b9a9-bd9acdd5ec31.mp4";
@@ -94,9 +97,9 @@ function Auth({ mode }: { mode: "login" | "signup" | "forgot" }) {
     [error, setError] = React.useState(""),
     [done, setDone] = React.useState(false);
   const title = {
-    login: "Welcome back.",
-    signup: "Create your account.",
-    forgot: "Forgot your password?",
+    login: "Log in to CerTrack",
+    signup: "Create your account",
+    forgot: "Reset your password",
   }[mode];
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -130,7 +133,7 @@ function Auth({ mode }: { mode: "login" | "signup" | "forgot" }) {
         <h1>{title}</h1>
         {done ? (
           <p role="status">
-            If an account exists, your request has been received.
+            If an account exists for this email, check your inbox for a reset link.
           </p>
         ) : (
           <form onSubmit={submit}>
@@ -187,7 +190,7 @@ function Auth({ mode }: { mode: "login" | "signup" | "forgot" }) {
                 : {
                     login: "Log in",
                     signup: "Create account",
-                    forgot: "Submit request",
+                    forgot: "Send reset link",
                   }[mode]}
             </button>
           </form>
@@ -240,7 +243,7 @@ function QR() {
       <section className="auth-card liquid-glass">
         <Brand />
         <h1>Scan to log in.</h1>
-        <p>Open CerTrack on another device.</p>
+        <p>Scan the code with your other device to open the login page.</p>
         <div className="qr">
           <QRCodeSVG
             value={location.origin + "/login"}
@@ -248,7 +251,7 @@ function QR() {
             marginSize={4}
           />
         </div>
-        <Link to="/login">Continue to login →</Link>
+        <Link className="button" to="/login">Log in on this device</Link>
       </section>
     </main>
   );
@@ -263,9 +266,22 @@ function Guard({ role }: { role: Role }) {
     <Navigate replace to="/login" />
   );
 }
-function App() {
+function PublicFooter() {
+  const { pathname } = useLocation();
+  return /^\/(student|teacher|admin)(\/|$)/.test(pathname) ? null : <Footer />;
+}
+function NotificationRedirect() {
+  const user = session(true)?.user;
+  return <Navigate replace to={user ? "/" + user.role + "/notifications" : "/login"} />;
+}
+function Screens() {
+  const { pathname } = useLocation();
+  const theme = useRouteTheme(pathname);
+  const isAccount = !/^\/(student|teacher|admin)(\/|$)/.test(pathname) && pathname !== "/";
+
   return (
-    <BrowserRouter>
+    <>
+      {isAccount && <div className="account-tools"><ThemeSelect /></div>}
       <Offline />
       <Routes>
         <Route path="/" element={<Home />} />
@@ -289,7 +305,7 @@ function App() {
           path="/notifications"
           element={
             <Access>
-              <Bell full />
+              <NotificationRedirect />
             </Access>
           }
         />
@@ -298,12 +314,12 @@ function App() {
         <Route path="/qr" element={<QR />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      <Footer />
-      <Toaster theme="dark" position="bottom-right" />
-    </BrowserRouter>
+      <PublicFooter />
+      <Toaster theme={pathname === "/" ? "dark" : theme} position="bottom-right" />
+    </>
   );
 }
 const appRoot =
   import.meta.hot?.data.root ?? createRoot(document.getElementById("root")!);
 if (import.meta.hot) import.meta.hot.data.root = appRoot;
-appRoot.render(<App />);
+appRoot.render(<BrowserRouter><Screens /></BrowserRouter>);

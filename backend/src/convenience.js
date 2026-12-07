@@ -2,6 +2,24 @@ import PDFDocument from "pdfkit";
 import { fileURLToPath } from "node:url";
 import { pool, transaction } from "./db.js";
 import { page } from "./lists.js";
+import { z } from "zod";
+
+async function resumeCertificates(userId, fields) {
+  // Older clients supply a free-text resume section.
+  if (fields.certificate_ids === undefined) return fields.certificates || "";
+  const chunks = Object.keys(fields).filter(k => /^certificate_ids(?:_\d+)?$/.test(k))
+    .sort((a,b) => Number(a.split("_")[2] || 0) - Number(b.split("_")[2] || 0));
+  const ids = [...new Set(chunks.flatMap(key => fields[key] ? fields[key].split(",") : []))];
+  z.array(z.uuid()).parse(ids);
+  const {rows} = await pool.query(
+    `SELECT name,organization,trust_level,revoked_at FROM certificates
+     WHERE user_id=$1 AND id=ANY($2::uuid[]) AND deleted_at IS NULL
+     ORDER BY array_position($2::uuid[],id)`, [userId,ids],
+  );
+  return rows.map(c => [c.name,c.organization,
+    "[" + (c.revoked_at ? "Verification revoked" : c.trust_level || "Self-declared") + "]",
+  ].filter(Boolean).join(" · ")).join("\n");
+}
 export function installConvenience(api, { route, auth }) {
   api.get(
     "/notifications",
@@ -49,6 +67,7 @@ export function installConvenience(api, { route, auth }) {
   api.post(
     "/student/resume.pdf",
     route(async (req, res) => {
+      const sections = {...req.body, certificates:await resumeCertificates(req.user.id,req.body)};
       const doc = new PDFDocument({ margin: 54, size: "A4" });
       res.type("application/pdf");
       doc.pipe(res);
@@ -75,14 +94,14 @@ export function installConvenience(api, { route, auth }) {
         "experience",
         "certificates",
       ])
-        if (req.body[k]) {
+        if (sections[k]) {
           doc
             .moveDown()
             .fontSize(13)
             .text(k.toUpperCase())
             .moveDown(0.3)
             .fontSize(10)
-            .text(req.body[k]);
+            .text(sections[k]);
         }
       doc.end();
     }),

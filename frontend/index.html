@@ -4,6 +4,15 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#002b42" />
+    <script>
+      if (location.pathname !== "/") {
+        let choice = "light";
+        try { choice = localStorage.getItem("certrack.theme") || choice; } catch {}
+        document.documentElement.dataset.appTheme =
+          choice === "dark" || (choice === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
+            ? "dark" : "light";
+      }
+    </script>
     <link rel="icon" type="image/png" href="/icon-192.png" />
     <title>CerTrack® · Certificates HQ</title>
     <meta

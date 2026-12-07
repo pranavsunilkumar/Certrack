@@ -1,6 +1,6 @@
 import { validate } from "./security.js";
 import multer from "multer";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { mkdir, writeFile, unlink, readFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import {
@@ -84,6 +84,7 @@ export async function storeFile(file) {
     name: file.originalname.slice(0, 255),
     type: kind,
     size: file.size,
+    hash: createHash("sha256").update(b).digest("hex"),
   };
 }
 export async function removeFile(file) {

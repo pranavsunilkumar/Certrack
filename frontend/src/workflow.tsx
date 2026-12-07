@@ -1,7 +1,6 @@
-import { useState, useEffect, useRef, type ReactNode } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useParams, Link } from "react-router-dom";
 import { api, errorText, type RecordItem } from "./data";
-import { toast } from "sonner";
 import { Brand } from "./brand";
 export function Modal({
   title,
@@ -15,15 +14,22 @@ export function Modal({
   drawer?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current!;
+    const opener = document.activeElement;
     el.showModal();
-    return () => el.close();
+    return () => {
+      el.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
   }, []);
   return (
     <dialog
       ref={ref}
-      onCancel={close}
+      onCancel={event => {
+        event.preventDefault();
+        close();
+      }}
       aria-label={title}
       className={
         "feature-dialog liquid-glass" + (drawer ? " detail-drawer" : "")
@@ -62,15 +68,17 @@ export function Thumbnail({ path, name }: { path: string; name: string }) {
 export function Proof({
   r,
   thumbnail = false,
+  inline = false,
 }: {
   r: RecordItem;
   thumbnail?: boolean;
+  inline?: boolean;
 }) {
   const [open, set] = useState(false),
     [url, setUrl] = useState(""),
     [error, setError] = useState("");
   useEffect(() => {
-    if (!open && !(thumbnail && r.file_type?.startsWith("image/"))) return;
+    if (!open && !inline && !(thumbnail && r.file_type?.startsWith("image/"))) return;
     let live = true,
       object = "";
     api<Blob>(r.file_url!)
@@ -88,9 +96,12 @@ export function Proof({
       if (object) URL.revokeObjectURL(object);
       setUrl("");
     };
-  }, [r.file_url, r.file_type, open, thumbnail]);
+  }, [r.file_url, r.file_type, open, thumbnail, inline]);
   return (
     <>
+      {inline && (error ? <p role="alert">{error}</p> : !url ? <p role="status">Loading proof…</p>
+        : r.file_type==="application/pdf" ? <iframe title={r.file_name || "Proof document"} src={url}/>
+        : <img src={url} alt={r.file_name || "Activity proof"} />)}
       <button className="liquid-glass" onClick={() => set(true)}>
         {thumbnail && url && r.file_type?.startsWith("image/") && (
           <img width="48" alt="" src={url} />
@@ -181,7 +192,8 @@ export function TokenPage({ verify = false }: { verify?: boolean }) {
   const { token } = useParams(),
     [password, set] = useState(""),
     [done, finish] = useState(false),
-    [busy, wait] = useState(false);
+    [busy, wait] = useState(false),
+    [error, setError] = useState("");
   return (
     <main className="auth-screen">
       <section className="auth-card liquid-glass">
@@ -198,6 +210,7 @@ export function TokenPage({ verify = false }: { verify?: boolean }) {
             onSubmit={async (e) => {
               e.preventDefault();
               wait(true);
+              setError("");
               try {
                 await api(verify ? "/auth/verify" : "/auth/reset", "POST", {
                   token: token || "",
@@ -205,7 +218,7 @@ export function TokenPage({ verify = false }: { verify?: boolean }) {
                 });
                 finish(true);
               } catch (e) {
-                toast.error(errorText(e));
+                setError(errorText(e));
               } finally {
                 wait(false);
               }
@@ -228,8 +241,9 @@ export function TokenPage({ verify = false }: { verify?: boolean }) {
                 </small>
               </label>
             )}
+            {error && <p className="error" role="alert">{error}</p>}
             <button disabled={busy} className="liquid-glass">
-              {verify ? "Verify address" : "Save password"}
+              {busy ? "Please wait…" : verify ? "Verify address" : "Save password"}
             </button>
           </form>
         )}
